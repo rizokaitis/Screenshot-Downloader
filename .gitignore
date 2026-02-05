@@ -1,0 +1,7 @@
+node_modules/
+uploads/
+-Screenshots/
+credentials.json
+*.log
+.DS_Store
+.env
