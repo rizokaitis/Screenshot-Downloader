@@ -9,7 +9,7 @@
   },
   "keywords": [
     "screenshot",
-    "puppeteer",
+    "playwright",
     "excel",
     "csv",
     "google-sheets"
@@ -21,8 +21,7 @@
     "express": "^4.18.2",
     "googleapis": "^128.0.0",
     "multer": "^1.4.5-lts.1",
-    "node-file-dialog": "^1.0.3",
-    "puppeteer": "^21.6.1",
+    "playwright": "^1.59.1",
     "xlsx": "^0.18.5"
   }
 }

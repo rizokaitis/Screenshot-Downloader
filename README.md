@@ -1,114 +1,164 @@
 # Screenshot Downloader
 
-A web application that captures desktop (1440px) and mobile (430px) screenshots of websites from URLs provided in spreadsheets.
+A local web app that captures high-quality, full-page desktop (1440px) and mobile (430px) screenshots of any website. Built with Node.js and Playwright.
+
+![Node.js](https://img.shields.io/badge/Node.js-18%2B-green) ![Playwright](https://img.shields.io/badge/Playwright-Chromium-blue) ![License](https://img.shields.io/badge/License-ISC-yellow)
 
 ## Features
 
-- 📊 **CSV/Excel Support** - Upload `.csv`, `.xlsx`, or `.xls` files
-- 📑 **Google Sheets Integration** - Paste a Google Sheets link to process URLs
-- 🖥️ **Desktop Screenshots** - Captures at 1440px width
-- 📱 **Mobile Screenshots** - Captures at 430px width
-- 💾 **Organized Storage** - Saves to `-Screenshots` folder with descriptive names
-- 🎨 **Modern UI** - Beautiful, intuitive interface with real-time progress
+- **Three input methods** -- Single URL, CSV/Excel upload, or Google Sheets link
+- **Desktop + Mobile** -- Captures both 1440px and 430px screenshots per URL
+- **3x resolution** -- High-quality captures at 3x device scale factor
+- **Anti-bot detection** -- Uses your installed Chrome via Playwright with stealth settings to bypass CAPTCHAs and verification walls
+- **Smart page loading** -- Falls back gracefully on ad-heavy sites that never reach network idle
+- **Lazy-load handling** -- Auto-scrolls pages to trigger lazy-loaded content before capture
+- **Popup dismissal** -- Automatically closes cookie banners, newsletter popups, promo modals, and GDPR overlays
+- **Color scheme matching** -- Detects your system light/dark preference and applies it to screenshots
+- **Real-time progress** -- Granular sub-step progress bar with status updates
+- **Cancellable** -- Cancel any in-progress capture
+- **Custom output folder** -- Choose where screenshots are saved (defaults to Downloads)
 
-## Installation
+## Quick Start
 
-1. **Install Dependencies**
-   ```bash
-   npm install
-   ```
+### Prerequisites
 
-2. **Start the Server**
-   ```bash
-   npm start
-   ```
+- [Node.js](https://nodejs.org/) 18 or later
+- Google Chrome installed on your machine
 
-3. **Open in Browser**
-   ```
-   http://localhost:3000
-   ```
+### Install & Run
+
+```bash
+# Clone the repo
+git clone https://github.com/rizokaitis/Screenshot-Downloader.git
+cd Screenshot-Downloader
+
+# Install dependencies
+npm install
+
+# Install the Playwright Chromium browser
+npx playwright install chromium
+
+# Start the app
+npm start
+```
+
+Open **http://localhost:3001** in your browser.
 
 ## Usage
 
-### Method 1: Upload CSV/Excel File
+### Single URL
 
-1. Click "Choose File" and select your spreadsheet
-2. The app will look for a column named "Website" or scan for URLs
-3. Click "Process File" to start capturing screenshots
-4. Screenshots will be saved to the `-Screenshots` folder
+1. (Optional) Click **Browse** to choose an output folder, or leave it as your Downloads folder
+2. Paste a URL into the input field
+3. Click **Capture**
+4. Desktop and mobile screenshots are saved to your chosen folder
 
-### Method 2: Google Sheets URL
+### CSV / Excel Upload
 
-1. Paste your Google Sheets URL into the input field
-2. Click "Process Sheet"
-3. Screenshots will be captured and saved
+1. Prepare a spreadsheet with URLs (the app looks for a column named "Website", or scans all cells for URLs)
+2. Click **Upload Spreadsheet** and select your `.csv`, `.xlsx`, or `.xls` file
+3. The app processes each URL and saves paired desktop + mobile screenshots
 
-> **Note**: Google Sheets integration requires API credentials (see below)
+### Google Sheets
 
-## Setting Up Google Sheets API (Optional)
+1. Paste your Google Sheets URL
+2. Click **Process Sheet**
+3. Screenshots are captured and saved
 
-If you want to use Google Sheets integration:
+> **Note:** Google Sheets requires API credentials. See [Google Sheets Setup](#google-sheets-setup-optional) below.
 
-1. Go to [Google Cloud Console](https://console.cloud.google.com/)
-2. Create a new project or select an existing one
-3. Enable the **Google Sheets API**
-4. Create credentials:
-   - For **OAuth 2.0**: Create OAuth 2.0 Client ID
-   - For **Service Account**: Create a service account key
-5. Download the credentials JSON file
-6. Save it as `credentials.json` in the project root directory
+## How It Works
 
-> If you don't have credentials, the app will still work with CSV/Excel uploads!
+1. **Launches your real Chrome** via Playwright (`channel: 'chrome'`) -- sites see a normal browser fingerprint, not a bot
+2. **Loads the page** at desktop width (1440px), waiting for network idle (with a fallback for ad-heavy sites)
+3. **Dismisses popups** -- clicks common "Accept Cookies" buttons and injects CSS to hide remaining overlays
+4. **Scrolls the full page** to trigger lazy-loaded images and content
+5. **Waits for all images** to finish loading
+6. **Captures the desktop screenshot** at full page height
+7. **Resizes to mobile** (430px) on the same page -- no second page load, so verification tokens and cookies persist
+8. **Captures the mobile screenshot**
 
-## File Naming Convention
+## File Naming
 
-Screenshots are saved with the following pattern:
+Screenshots are saved as:
 ```
-{sanitized-url}-desktop.png  (1440px width)
-{sanitized-url}-mobile.png   (430px width)
+{sanitized-url}-desktop.png
+{sanitized-url}-mobile.png
 ```
 
 Example:
 ```
-example-com-desktop.png
-example-com-mobile.png
+www-example-com-desktop.png
+www-example-com-mobile.png
 ```
+
+## Google Sheets Setup (Optional)
+
+If you want to pull URLs directly from Google Sheets:
+
+1. Go to [Google Cloud Console](https://console.cloud.google.com/)
+2. Create a new project (or select an existing one)
+3. Enable the **Google Sheets API**
+4. Create a **Service Account** and download the credentials JSON
+5. Save it as `credentials.json` in the project root
+6. Share your Google Sheet with the service account email
+
+The app works without this -- CSV/Excel upload and single URL capture don't need any credentials.
 
 ## Project Structure
 
 ```
-screenshot-downloader/
-├── server.js              # Express server & Puppeteer logic
-├── package.json           # Dependencies
+Screenshot-Downloader/
+├── server.js              # Express server, Playwright screenshot logic, API endpoints
+├── package.json           # Dependencies and scripts
 ├── public/
-│   ├── index.html        # Frontend HTML
-│   ├── style.css         # Styles
-│   └── app.js            # Frontend JavaScript
-├── -Screenshots/         # Output folder (created automatically)
-├── uploads/              # Temporary upload folder
+│   ├── index.html         # Frontend HTML
+│   ├── style.css          # Dark-themed UI (Inter font, glassmorphism)
+│   └── app.js             # Frontend JavaScript (progress polling, input handling)
+├── sample.csv             # Example CSV with URLs
+├── uploads/               # Temporary upload folder (auto-created)
 └── README.md
 ```
 
-## Technologies Used
+## Tech Stack
 
-- **Backend**: Node.js, Express
-- **Screenshot Engine**: Puppeteer
-- **File Processing**: xlsx library
-- **Google Sheets**: googleapis
-- **Frontend**: Vanilla HTML/CSS/JavaScript
+| Layer | Technology |
+|-------|-----------|
+| **Server** | Node.js, Express |
+| **Screenshot Engine** | Playwright (Chromium via installed Chrome) |
+| **File Processing** | xlsx |
+| **Google Sheets** | googleapis |
+| **Frontend** | Vanilla HTML, CSS, JavaScript |
+| **Folder Picker** | macOS native dialog (AppleScript) |
+
+## API Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/api/single-url` | Capture screenshots of a single URL |
+| `POST` | `/api/upload` | Upload a CSV/Excel file of URLs |
+| `POST` | `/api/sheets` | Process a Google Sheets URL |
+| `GET` | `/api/process/:id` | Poll process status and progress |
+| `POST` | `/api/cancel/:id` | Cancel an in-progress capture |
+| `GET` | `/api/default-folder` | Get the default output folder path |
+| `GET` | `/api/pick-folder` | Open native folder picker dialog |
 
 ## Troubleshooting
 
-**Issue**: Screenshots are blank or failing
-- Some websites may block headless browsers. The app handles this gracefully and reports failures.
+**Screenshots show a verification/CAPTCHA page**
+- The app uses your installed Chrome with stealth settings, which handles most sites. Some sites with aggressive bot detection (e.g., Cloudflare Enterprise) may still block headless browsers.
 
-**Issue**: Google Sheets not working
-- Ensure `credentials.json` is in the root directory
-- Check that the Google Sheets API is enabled in your Google Cloud project
-- Verify the spreadsheet is accessible (shared properly if using service account)
+**Timeout errors on certain sites**
+- Ad-heavy sites may never reach network idle. The app automatically falls back to `domcontentloaded` and adds extra render time. If a site still times out, it may be blocking automated access entirely.
 
-**Issue**: Puppeteer installation fails
-- Try running: `npm install puppeteer --unsafe-perm=true`
+**Google Sheets not working**
+- Ensure `credentials.json` is in the project root
+- Verify the Google Sheets API is enabled in your Cloud project
+- Make sure the spreadsheet is shared with the service account email
+
+**Playwright install fails**
+- Make sure you have Chrome installed on your machine
+- Try: `npx playwright install chromium --with-deps`
 
 ## License
 

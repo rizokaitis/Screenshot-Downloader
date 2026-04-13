@@ -5,7 +5,6 @@ const uploadBtn = document.getElementById('uploadBtn');
 const sheetsUrl = document.getElementById('sheetsUrl');
 const sheetsBtn = document.getElementById('sheetsBtn');
 const outputFolderDisplay = document.getElementById('outputFolderDisplay');
-const folderPicker = document.getElementById('folderPicker');
 const browseFolderBtn = document.getElementById('browseFolderBtn');
 const progressSection = document.getElementById('progressSection');
 const progressFill = document.getElementById('progressFill');
@@ -15,9 +14,17 @@ const resultsSection = document.getElementById('resultsSection');
 const resultsContent = document.getElementById('resultsContent');
 const newSessionBtn = document.getElementById('newSessionBtn');
 
+const singleUrl = document.getElementById('singleUrl');
+const singleUrlBtn = document.getElementById('singleUrlBtn');
+
 let currentProcessId = null;
 let progressCheckInterval = null;
 let selectedFolderPath = '';
+
+// Detect user's color scheme preference
+function getColorScheme() {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
 
 // File input handling
 fileInput.addEventListener('change', (e) => {
@@ -31,20 +38,38 @@ fileInput.addEventListener('change', (e) => {
     }
 });
 
-// Browse folder button
-browseFolderBtn.addEventListener('click', () => {
-    folderPicker.click();
-});
+// Fetch default output folder on load
+(async () => {
+    try {
+        const response = await fetch('http://localhost:3001/api/default-folder');
+        const data = await response.json();
+        if (data.folder) {
+            outputFolderDisplay.value = data.folder;
+            selectedFolderPath = data.folder;
+            updateFolderDisplay(data.folder);
+        }
+    } catch (error) {
+        console.error('Error fetching default folder:', error);
+        outputFolderDisplay.value = 'Downloads';
+    }
+})();
 
-// Folder picker change handler
-folderPicker.addEventListener('change', (e) => {
-    if (e.target.files && e.target.files.length > 0) {
-        const firstFile = e.target.files[0];
-        const pathParts = firstFile.webkitRelativePath.split('/');
-        const folderName = pathParts[0];
-        outputFolderDisplay.value = folderName;
-        selectedFolderPath = folderName;
-        console.log('Folder selected:', folderName);
+// Browse folder button — uses server-side native folder picker
+browseFolderBtn.addEventListener('click', async () => {
+    try {
+        browseFolderBtn.disabled = true;
+        const response = await fetch('http://localhost:3001/api/pick-folder');
+        const data = await response.json();
+
+        if (data.success && data.folder) {
+            outputFolderDisplay.value = data.folder;
+            selectedFolderPath = data.folder;
+            updateFolderDisplay(data.folder);
+        }
+    } catch (error) {
+        console.error('Error picking folder:', error);
+    } finally {
+        browseFolderBtn.disabled = false;
     }
 });
 
@@ -60,6 +85,7 @@ uploadBtn.addEventListener('click', async () => {
     if (folder) {
         formData.append('outputFolder', folder);
     }
+    formData.append('colorScheme', getColorScheme());
 
     showProgress();
 
@@ -75,6 +101,48 @@ uploadBtn.addEventListener('click', async () => {
 
         if (!response.ok) {
             throw new Error(data.error || 'Failed to process file');
+        }
+
+        currentProcessId = data.processId;
+        updateFolderDisplay(data.outputFolder);
+        startProgressTracking();
+
+    } catch (error) {
+        showError(error.message);
+    }
+});
+
+// Single URL handler
+singleUrlBtn.addEventListener('click', async () => {
+    const url = singleUrl.value.trim();
+    if (!url) {
+        alert('Please enter a URL');
+        return;
+    }
+
+    showProgress();
+
+    try {
+        progressText.textContent = 'Capturing screenshots...';
+
+        const folder = outputFolderDisplay.value.trim();
+
+        const response = await fetch('http://localhost:3001/api/single-url', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                url: url,
+                outputFolder: folder || undefined,
+                colorScheme: getColorScheme()
+            })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error || 'Failed to capture screenshots');
         }
 
         currentProcessId = data.processId;
@@ -108,7 +176,8 @@ sheetsBtn.addEventListener('click', async () => {
             },
             body: JSON.stringify({
                 sheetUrl: url,
-                outputFolder: folder || undefined
+                outputFolder: folder || undefined,
+                colorScheme: getColorScheme()
             })
         });
 
@@ -152,8 +221,8 @@ newSessionBtn.addEventListener('click', () => {
 
 // Update folder display in footer
 function updateFolderDisplay(folder) {
-    const displayFolder = folder || '-Screenshots';
-    const footerDisplay = document.getElementById('outputFolderDisplay');
+    const displayFolder = folder || 'Downloads';
+    const footerDisplay = document.getElementById('footerFolderDisplay');
     if (footerDisplay) {
         footerDisplay.textContent = displayFolder;
     }
@@ -161,7 +230,8 @@ function updateFolderDisplay(folder) {
 
 // Show progress section
 function showProgress() {
-    document.querySelector('.settings-section').style.display = 'none';
+    document.querySelector('.quick-capture-section').style.display = 'none';
+    document.querySelector('.section-divider').style.display = 'none';
     document.querySelector('.upload-section').style.display = 'none';
     progressSection.style.display = 'block';
     resultsSection.style.display = 'none';
@@ -188,9 +258,23 @@ function startProgressTracking() {
             const processInfo = await response.json();
 
             if (processInfo.total > 0) {
-                const progress = (processInfo.current / processInfo.total) * 100;
-                progressFill.style.width = `${progress}%`;
-                progressText.textContent = `Processing ${processInfo.current} of ${processInfo.total} URLs...`;
+                // For multi-URL: blend completed URLs with sub-progress of current URL
+                // For single URL: just use subProgress directly
+                let progress;
+                if (processInfo.subProgress !== undefined) {
+                    const perUrl = 100 / processInfo.total;
+                    progress = (processInfo.current * perUrl) + (processInfo.subProgress / 100 * perUrl);
+                } else {
+                    progress = (processInfo.current / processInfo.total) * 100;
+                }
+                progressFill.style.width = `${Math.min(progress, 100)}%`;
+
+                let statusText = processInfo.status || `Processing ${processInfo.current} of ${processInfo.total} URLs...`;
+                if (processInfo.currentUrl) {
+                    const safeUrl = processInfo.currentUrl.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    statusText = `${statusText}<br><span style="font-size: 0.8125rem; opacity: 0.6;">${safeUrl}</span>`;
+                }
+                progressText.innerHTML = statusText;
             }
 
             if (processInfo.completed) {
@@ -286,7 +370,8 @@ function showError(message) {
 
 // Reset UI
 function resetUI() {
-    document.querySelector('.settings-section').style.display = 'block';
+    document.querySelector('.quick-capture-section').style.display = 'grid';
+    document.querySelector('.section-divider').style.display = 'flex';
     document.querySelector('.upload-section').style.display = 'grid';
     progressSection.style.display = 'none';
     resultsSection.style.display = 'none';
@@ -295,6 +380,7 @@ function resetUI() {
     fileName.textContent = 'No file chosen';
     uploadBtn.disabled = true;
     sheetsUrl.value = '';
+    singleUrl.value = '';
 
     progressFill.style.width = '0%';
     progressText.textContent = 'Starting...';

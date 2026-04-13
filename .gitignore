@@ -3,5 +3,9 @@ uploads/
 -Screenshots/
 credentials.json
 *.log
+*.backup
+*.bak
+*.broken
 .DS_Store
 .env
+support/

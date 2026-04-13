@@ -34,21 +34,22 @@
         </header>
 
         <main class="main">
-            <!-- Output Folder Selection -->
-            <div class="settings-section">
-                <div class="settings-card">
-                    <label for="outputFolderDisplay" class="settings-label">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2">
+            <!-- Quick Capture Row: Output Folder + Single URL -->
+            <div class="quick-capture-section">
+                <div class="upload-card">
+                    <div class="upload-icon">
+                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z">
                             </path>
                         </svg>
-                        Output Folder (optional)
-                    </label>
+                    </div>
+                    <h2>Output Folder</h2>
+                    <p>Where screenshots will be saved</p>
+
                     <div class="folder-input-group">
                         <input type="text" id="outputFolderDisplay" class="text-input"
-                            placeholder="Click Browse to select folder (or use default)" readonly />
-                        <input type="file" id="folderPicker" webkitdirectory directory style="display: none;" />
+                            placeholder="Loading default..." readonly />
                         <button id="browseFolderBtn" class="btn-browse">
                             <span>Browse</span>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -58,8 +59,34 @@
                             </svg>
                         </button>
                     </div>
-                    <p class="settings-hint">Default: <code>-Screenshots</code> folder in the app directory</p>
+                    <p class="settings-hint">Default: your Downloads folder</p>
                 </div>
+
+                <div class="upload-card">
+                    <div class="upload-icon">
+                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                        </svg>
+                    </div>
+                    <h2>Single URL</h2>
+                    <p>Paste a website URL to capture desktop & mobile screenshots</p>
+
+                    <div class="input-group">
+                        <input type="text" id="singleUrl" class="text-input"
+                            placeholder="https://example.com" />
+                    </div>
+
+                    <button id="singleUrlBtn" class="btn btn-primary">
+                        <span class="btn-text">Capture Screenshots</span>
+                        <span class="btn-icon">→</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="section-divider">
+                <span>OR USE A SPREADSHEET</span>
             </div>
 
             <div class="upload-section">
@@ -148,7 +175,7 @@
         </main>
 
         <footer class="footer">
-            <p>Screenshots saved to <code id="outputFolderDisplay">-Screenshots</code> folder</p>
+            <p>Screenshots saved to <code id="footerFolderDisplay">Downloads</code> folder</p>
         </footer>
     </div>
 
