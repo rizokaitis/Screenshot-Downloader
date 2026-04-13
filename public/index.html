@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Screenshot Downloader</title>
-    <meta name="description" content="Capture desktop and mobile screenshots from URLs in spreadsheets">
+    <meta name="description" content="Capture desktop and mobile screenshots of any website">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -30,38 +30,12 @@
                 </svg>
                 <h1>Screenshot Downloader</h1>
             </div>
-            <p class="subtitle">Capture desktop & mobile views of websites from spreadsheets</p>
+            <p class="subtitle">Capture desktop & mobile screenshots of any website</p>
         </header>
 
         <main class="main">
-            <!-- Quick Capture Row: Output Folder + Single URL -->
-            <div class="quick-capture-section">
-                <div class="upload-card">
-                    <div class="upload-icon">
-                        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z">
-                            </path>
-                        </svg>
-                    </div>
-                    <h2>Output Folder</h2>
-                    <p>Where screenshots will be saved</p>
-
-                    <div class="folder-input-group">
-                        <input type="text" id="outputFolderDisplay" class="text-input"
-                            placeholder="Loading default..." readonly />
-                        <button id="browseFolderBtn" class="btn-browse">
-                            <span>Browse</span>
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2">
-                                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z">
-                                </path>
-                            </svg>
-                        </button>
-                    </div>
-                    <p class="settings-hint">Default: your Downloads folder</p>
-                </div>
-
+            <!-- Single URL -->
+            <div class="single-url-section">
                 <div class="upload-card">
                     <div class="upload-icon">
                         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -70,8 +44,8 @@
                             <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
                         </svg>
                     </div>
-                    <h2>Single URL</h2>
-                    <p>Paste a website URL to capture desktop & mobile screenshots</p>
+                    <h2>Paste a URL</h2>
+                    <p>Enter a website URL to capture desktop & mobile screenshots</p>
 
                     <div class="input-group">
                         <input type="text" id="singleUrl" class="text-input"
@@ -80,7 +54,7 @@
 
                     <button id="singleUrlBtn" class="btn btn-primary">
                         <span class="btn-text">Capture Screenshots</span>
-                        <span class="btn-icon">→</span>
+                        <span class="btn-icon">&rarr;</span>
                     </button>
                 </div>
             </div>
@@ -106,14 +80,14 @@
                         <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" />
                         <label for="fileInput" class="file-label">
                             <span class="file-label-text">Choose File</span>
-                            <span class="file-label-icon">📁</span>
+                            <span class="file-label-icon">&#x1F4C1;</span>
                         </label>
                         <span class="file-name" id="fileName">No file chosen</span>
                     </div>
 
                     <button id="uploadBtn" class="btn btn-primary" disabled>
                         <span class="btn-text">Process File</span>
-                        <span class="btn-icon">→</span>
+                        <span class="btn-icon">&rarr;</span>
                     </button>
                 </div>
 
@@ -142,7 +116,7 @@
 
                     <button id="sheetsBtn" class="btn btn-primary">
                         <span class="btn-text">Process Sheet</span>
-                        <span class="btn-icon">→</span>
+                        <span class="btn-icon">&rarr;</span>
                     </button>
                 </div>
             </div>
@@ -157,7 +131,7 @@
                     <div class="spinner"></div>
                     <button id="cancelBtn" class="btn btn-danger">
                         <span class="btn-text">Cancel</span>
-                        <span class="btn-icon">✕</span>
+                        <span class="btn-icon">&#x2715;</span>
                     </button>
                 </div>
             </div>
@@ -166,22 +140,19 @@
                 <div class="results-card">
                     <h3>Results</h3>
                     <div id="resultsContent"></div>
-                    <button id="newSessionBtn" class="btn btn-secondary">
-                        <span class="btn-text">Process Another</span>
-                        <span class="btn-icon">↻</span>
-                    </button>
+                    <div class="results-actions" id="resultsActions"></div>
                 </div>
             </div>
         </main>
 
         <footer class="footer">
-            <p>Screenshots saved to <code id="footerFolderDisplay">Downloads</code> folder</p>
+            <p>Screenshots are captured at 1440px (desktop) and 430px (mobile) at 3x resolution</p>
         </footer>
     </div>
 
     <!-- Swayze Says Popup -->
     <div id="swayzeSays" class="swayze-popup">
-        <button class="swayze-close" id="swayzeClose">✕</button>
+        <button class="swayze-close" id="swayzeClose">&#x2715;</button>
         <div class="swayze-header">
             <img src="images/swayze.jpg" alt="Swayze" class="swayze-avatar">
             <h4>Swayze Says:</h4>

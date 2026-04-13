@@ -168,25 +168,10 @@ h1 {
   }
 }
 
-/* Quick capture section: output folder + single URL side by side */
-.quick-capture-section {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-lg);
-  margin-bottom: var(--space-lg);
-  align-items: start;
-}
-
-@media (max-width: 968px) {
-  .quick-capture-section {
-    grid-template-columns: 1fr;
-  }
-}
-
-.settings-hint {
-  font-size: 0.8125rem;
-  color: var(--color-text-tertiary);
-  margin-top: var(--space-xs);
+/* Single URL section */
+.single-url-section {
+  max-width: 600px;
+  margin: 0 auto var(--space-lg);
 }
 
 /* Section divider between single URL and spreadsheet options */
@@ -660,42 +645,21 @@ code {
   background: hsla(0, 84%, 60%, 0.1);
 }
 
-/* Folder input with browse button */
-.folder-input-group {
-  display: flex;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-xs);
+/* Download button */
+.btn-download {
+  text-decoration: none;
+  display: inline-flex;
 }
 
-.folder-input-group .text-input {
+/* Results actions */
+.results-actions {
+  display: flex;
+  gap: var(--space-md);
+  margin-top: var(--space-lg);
+}
+
+.results-actions .btn {
   flex: 1;
-  margin-bottom: 0;
-}
-
-.btn-browse {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: var(--space-sm) var(--space-md);
-  background: var(--color-bg-tertiary);
-  border: 1px solid hsla(240, 15%, 30%, 0.5);
-  border-radius: var(--radius-md);
-  color: var(--color-text-primary);
-  font-family: var(--font-family);
-  font-size: 0.9375rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  white-space: nowrap;
-}
-
-.btn-browse:hover {
-  border-color: var(--color-accent-primary);
-  background: hsla(243, 80%, 62%, 0.1);
-}
-
-.btn-browse svg {
-  color: var(--color-accent-primary);
 }
 
 /* Swayze Says Popup */
@@ -790,13 +754,3 @@ code {
   }
 }
 
-/* Readonly input styling */
-.text-input[readonly] {
-  background: var(--color-bg-secondary);
-  cursor: pointer;
-  color: var(--color-text-secondary);
-}
-
-.text-input[readonly]:hover {
-  border-color: var(--color-accent-primary);
-}

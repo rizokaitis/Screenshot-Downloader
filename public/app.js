@@ -4,22 +4,22 @@ const fileName = document.getElementById('fileName');
 const uploadBtn = document.getElementById('uploadBtn');
 const sheetsUrl = document.getElementById('sheetsUrl');
 const sheetsBtn = document.getElementById('sheetsBtn');
-const outputFolderDisplay = document.getElementById('outputFolderDisplay');
-const browseFolderBtn = document.getElementById('browseFolderBtn');
 const progressSection = document.getElementById('progressSection');
 const progressFill = document.getElementById('progressFill');
 const progressText = document.getElementById('progressText');
 const cancelBtn = document.getElementById('cancelBtn');
 const resultsSection = document.getElementById('resultsSection');
 const resultsContent = document.getElementById('resultsContent');
-const newSessionBtn = document.getElementById('newSessionBtn');
+const resultsActions = document.getElementById('resultsActions');
 
 const singleUrl = document.getElementById('singleUrl');
 const singleUrlBtn = document.getElementById('singleUrlBtn');
 
 let currentProcessId = null;
 let progressCheckInterval = null;
-let selectedFolderPath = '';
+
+// Use relative URLs so it works on any host
+const API_BASE = '';
 
 // Detect user's color scheme preference
 function getColorScheme() {
@@ -38,41 +38,6 @@ fileInput.addEventListener('change', (e) => {
     }
 });
 
-// Fetch default output folder on load
-(async () => {
-    try {
-        const response = await fetch('http://localhost:3001/api/default-folder');
-        const data = await response.json();
-        if (data.folder) {
-            outputFolderDisplay.value = data.folder;
-            selectedFolderPath = data.folder;
-            updateFolderDisplay(data.folder);
-        }
-    } catch (error) {
-        console.error('Error fetching default folder:', error);
-        outputFolderDisplay.value = 'Downloads';
-    }
-})();
-
-// Browse folder button — uses server-side native folder picker
-browseFolderBtn.addEventListener('click', async () => {
-    try {
-        browseFolderBtn.disabled = true;
-        const response = await fetch('http://localhost:3001/api/pick-folder');
-        const data = await response.json();
-
-        if (data.success && data.folder) {
-            outputFolderDisplay.value = data.folder;
-            selectedFolderPath = data.folder;
-            updateFolderDisplay(data.folder);
-        }
-    } catch (error) {
-        console.error('Error picking folder:', error);
-    } finally {
-        browseFolderBtn.disabled = false;
-    }
-});
-
 // Upload file handler
 uploadBtn.addEventListener('click', async () => {
     const file = fileInput.files[0];
@@ -80,11 +45,6 @@ uploadBtn.addEventListener('click', async () => {
 
     const formData = new FormData();
     formData.append('file', file);
-
-    const folder = outputFolderDisplay.value.trim();
-    if (folder) {
-        formData.append('outputFolder', folder);
-    }
     formData.append('colorScheme', getColorScheme());
 
     showProgress();
@@ -92,7 +52,7 @@ uploadBtn.addEventListener('click', async () => {
     try {
         progressText.textContent = 'Uploading file...';
 
-        const response = await fetch('http://localhost:3001/api/upload', {
+        const response = await fetch(`${API_BASE}/api/upload`, {
             method: 'POST',
             body: formData
         });
@@ -104,7 +64,6 @@ uploadBtn.addEventListener('click', async () => {
         }
 
         currentProcessId = data.processId;
-        updateFolderDisplay(data.outputFolder);
         startProgressTracking();
 
     } catch (error) {
@@ -125,16 +84,13 @@ singleUrlBtn.addEventListener('click', async () => {
     try {
         progressText.textContent = 'Capturing screenshots...';
 
-        const folder = outputFolderDisplay.value.trim();
-
-        const response = await fetch('http://localhost:3001/api/single-url', {
+        const response = await fetch(`${API_BASE}/api/single-url`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
                 url: url,
-                outputFolder: folder || undefined,
                 colorScheme: getColorScheme()
             })
         });
@@ -146,7 +102,6 @@ singleUrlBtn.addEventListener('click', async () => {
         }
 
         currentProcessId = data.processId;
-        updateFolderDisplay(data.outputFolder);
         startProgressTracking();
 
     } catch (error) {
@@ -167,16 +122,13 @@ sheetsBtn.addEventListener('click', async () => {
     try {
         progressText.textContent = 'Fetching data from Google Sheets...';
 
-        const folder = outputFolderDisplay.value.trim();
-
-        const response = await fetch('http://localhost:3001/api/sheets', {
+        const response = await fetch(`${API_BASE}/api/sheets`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
                 sheetUrl: url,
-                outputFolder: folder || undefined,
                 colorScheme: getColorScheme()
             })
         });
@@ -188,7 +140,6 @@ sheetsBtn.addEventListener('click', async () => {
         }
 
         currentProcessId = data.processId;
-        updateFolderDisplay(data.outputFolder);
         startProgressTracking();
 
     } catch (error) {
@@ -201,7 +152,7 @@ cancelBtn.addEventListener('click', async () => {
     if (!currentProcessId) return;
 
     try {
-        const response = await fetch(`http://localhost:3001/api/cancel/${currentProcessId}`, {
+        const response = await fetch(`${API_BASE}/api/cancel/${currentProcessId}`, {
             method: 'POST'
         });
 
@@ -214,23 +165,9 @@ cancelBtn.addEventListener('click', async () => {
     }
 });
 
-// New session handler
-newSessionBtn.addEventListener('click', () => {
-    resetUI();
-});
-
-// Update folder display in footer
-function updateFolderDisplay(folder) {
-    const displayFolder = folder || 'Downloads';
-    const footerDisplay = document.getElementById('footerFolderDisplay');
-    if (footerDisplay) {
-        footerDisplay.textContent = displayFolder;
-    }
-}
-
 // Show progress section
 function showProgress() {
-    document.querySelector('.quick-capture-section').style.display = 'none';
+    document.querySelector('.single-url-section').style.display = 'none';
     document.querySelector('.section-divider').style.display = 'none';
     document.querySelector('.upload-section').style.display = 'none';
     progressSection.style.display = 'block';
@@ -248,7 +185,7 @@ function startProgressTracking() {
         }
 
         try {
-            const response = await fetch(`http://localhost:3001/api/process/${currentProcessId}`);
+            const response = await fetch(`${API_BASE}/api/process/${currentProcessId}`);
 
             if (!response.ok) {
                 clearInterval(progressCheckInterval);
@@ -258,8 +195,6 @@ function startProgressTracking() {
             const processInfo = await response.json();
 
             if (processInfo.total > 0) {
-                // For multi-URL: blend completed URLs with sub-progress of current URL
-                // For single URL: just use subProgress directly
                 let progress;
                 if (processInfo.subProgress !== undefined) {
                     const perUrl = 100 / processInfo.total;
@@ -330,12 +265,12 @@ function showResults(results, urlsProcessed) {
     let resultsHTML = '';
     results.forEach(result => {
         const desktopStatus = result.desktop && result.desktop.success
-            ? `<span class="screenshot-badge success">✓ Desktop (1440px)</span>`
-            : `<span class="screenshot-badge error">✗ Desktop failed</span>`;
+            ? `<span class="screenshot-badge success">&#x2713; Desktop (1440px)</span>`
+            : `<span class="screenshot-badge error">&#x2717; Desktop failed</span>`;
 
         const mobileStatus = result.mobile && result.mobile.success
-            ? `<span class="screenshot-badge success">✓ Mobile (430px)</span>`
-            : `<span class="screenshot-badge error">✗ Mobile failed</span>`;
+            ? `<span class="screenshot-badge success">&#x2713; Mobile (430px)</span>`
+            : `<span class="screenshot-badge error">&#x2717; Mobile failed</span>`;
 
         resultsHTML += `
       <div class="result-item">
@@ -349,6 +284,31 @@ function showResults(results, urlsProcessed) {
     });
 
     resultsContent.innerHTML = summaryHTML + resultsHTML;
+
+    // Show download + new session buttons
+    if (successCount > 0) {
+        resultsActions.innerHTML = `
+      <a href="${API_BASE}/api/download/${currentProcessId}" class="btn btn-primary btn-download" download>
+        <span class="btn-text">Download Screenshots</span>
+        <span class="btn-icon">&#x2B07;</span>
+      </a>
+      <button id="newSessionBtn" class="btn btn-secondary">
+        <span class="btn-text">Capture More</span>
+        <span class="btn-icon">&#x21BB;</span>
+      </button>
+    `;
+    } else {
+        resultsActions.innerHTML = `
+      <button id="newSessionBtn" class="btn btn-secondary">
+        <span class="btn-text">Try Again</span>
+        <span class="btn-icon">&#x21BB;</span>
+      </button>
+    `;
+    }
+
+    // Bind new session button
+    document.getElementById('newSessionBtn').addEventListener('click', resetUI);
+
     currentProcessId = null;
 }
 
@@ -359,10 +319,19 @@ function showError(message) {
 
     resultsContent.innerHTML = `
     <div class="result-item" style="border-color: var(--color-error);">
-      <div class="result-url" style="color: var(--color-error);">❌ Error</div>
+      <div class="result-url" style="color: var(--color-error);">Error</div>
       <p style="color: var(--color-text-secondary); margin-top: var(--space-sm);">${message}</p>
     </div>
   `;
+
+    resultsActions.innerHTML = `
+    <button id="newSessionBtn" class="btn btn-secondary">
+      <span class="btn-text">Try Again</span>
+      <span class="btn-icon">&#x21BB;</span>
+    </button>
+  `;
+
+    document.getElementById('newSessionBtn').addEventListener('click', resetUI);
 
     currentProcessId = null;
     clearInterval(progressCheckInterval);
@@ -370,7 +339,7 @@ function showError(message) {
 
 // Reset UI
 function resetUI() {
-    document.querySelector('.quick-capture-section').style.display = 'grid';
+    document.querySelector('.single-url-section').style.display = 'block';
     document.querySelector('.section-divider').style.display = 'flex';
     document.querySelector('.upload-section').style.display = 'grid';
     progressSection.style.display = 'none';
@@ -389,96 +358,69 @@ function resetUI() {
     clearInterval(progressCheckInterval);
 }
 
-// Swayze Says feature - recurring popup
+// Swayze Says feature
 const swayzeSays = document.getElementById('swayzeSays');
 const swayzeMessage = document.getElementById('swayzeMessage');
 const swayzeClose = document.getElementById('swayzeClose');
 
 const swayzeCompliments = [
-    "your hair looks amazing! 💇",
-    "that outfit is 🔥",
+    "your hair looks amazing!",
+    "that outfit is fire!",
     "you're absolutely crushing it!",
-    "you're doing great, keep going! ✨",
+    "you're doing great, keep going!",
     "you're amazing!",
     "those screenshots are going to look fantastic!",
-    "your attention to detail is impressive! 👏",
+    "your attention to detail is impressive!",
     "you've got impeccable taste!",
-    "you're a rockstar! 🌟",
+    "you're a rockstar!",
     "looking good, feeling good!",
-    "you're making magic happen! ✨",
+    "you're making magic happen!",
     "your energy is contagious!",
     "you're one of a kind!",
-    "you light up the room! 💡",
+    "you light up the room!",
     "you're nailing it today!",
-    "your smile is beautiful! 😊",
+    "your smile is beautiful!",
     "you're an inspiration!",
-    "you've got this! 💪",
+    "you've got this!",
     "you're a total legend!",
     "keep being awesome!"
 ];
 
-let swayzeInterval = null;
 let swayzeDismissed = false;
 
 function showSwayze() {
-    if (swayzeDismissed) {
-        console.log('Swayze dismissed by user, stopping');
-        return;
-    }
-
-    if (!swayzeSays) {
-        console.error('swayzeSays element not found!');
-        return;
-    }
+    if (swayzeDismissed || !swayzeSays) return;
 
     const randomCompliment = swayzeCompliments[Math.floor(Math.random() * swayzeCompliments.length)];
     swayzeMessage.textContent = randomCompliment;
-    console.log('Showing Swayze with:', randomCompliment);
-
     swayzeSays.classList.add('show');
 
-    // Auto-hide after 5-10 seconds
     const hideDelay = 5000 + Math.random() * 5000;
-    setTimeout(() => {
-        hideSwayze();
-    }, hideDelay);
+    setTimeout(() => hideSwayze(), hideDelay);
 }
 
 function hideSwayze() {
-    if (swayzeSays) {
-        swayzeSays.classList.remove('show');
-    }
+    if (swayzeSays) swayzeSays.classList.remove('show');
 }
 
 function scheduleNextSwayze() {
     if (swayzeDismissed) return;
-
-    // Show again in 30-50 seconds
     const nextDelay = 30000 + Math.random() * 20000;
-    console.log('Next Swayze will appear in:', (nextDelay / 1000).toFixed(1), 'seconds');
-
     setTimeout(() => {
         showSwayze();
-        scheduleNextSwayze(); // Schedule the next one
+        scheduleNextSwayze();
     }, nextDelay);
 }
 
-// Close button - dismisses Swayze permanently
 if (swayzeClose) {
     swayzeClose.addEventListener('click', () => {
-        console.log('Swayze dismissed by user');
         swayzeDismissed = true;
         hideSwayze();
-        if (swayzeInterval) {
-            clearInterval(swayzeInterval);
-        }
     });
 }
 
-// Start the Swayze cycle - first popup after 3-8 seconds
 const initialDelay = 3000 + Math.random() * 5000;
-console.log('First Swayze will appear in:', (initialDelay / 1000).toFixed(1), 'seconds');
 setTimeout(() => {
     showSwayze();
-    scheduleNextSwayze(); // Start the recurring cycle
+    scheduleNextSwayze();
 }, initialDelay);

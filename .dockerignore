@@ -1,0 +1,11 @@
+node_modules
+.git
+.DS_Store
+-Screenshots
+uploads
+*.backup
+*.bak
+*.broken
+support
+credentials.json
+*.log

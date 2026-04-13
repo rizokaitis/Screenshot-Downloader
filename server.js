@@ -6,13 +6,14 @@ const cors = require('cors');
 const fs = require('fs').promises;
 const path = require('path');
 const os = require('os');
+const archiver = require('archiver');
 const { google } = require('googleapis');
 
 const app = express();
-const PORT = 3001;
+const PORT = process.env.PORT || 3001;
 
-// Default output folder is user's Downloads
-const DEFAULT_OUTPUT_FOLDER = path.join(os.homedir(), 'Downloads');
+// Temp directory for screenshot output
+const TEMP_DIR = path.join(os.tmpdir(), 'screenshot-downloader');
 
 // Track active screenshot processes
 const activeProcesses = new Map();
@@ -27,7 +28,7 @@ const upload = multer({ dest: 'uploads/' });
 
 // Ensure directories exist
 async function ensureDirectories() {
-  const dirs = ['uploads', '-Screenshots', 'public'];
+  const dirs = ['uploads', TEMP_DIR];
   for (const dir of dirs) {
     try {
       await fs.mkdir(dir, { recursive: true });
@@ -48,7 +49,6 @@ function extractUrls(data) {
   );
 
   if (websiteColIndex !== -1) {
-    // Found "Website" column - extract from that column
     for (let i = 1; i < data.length; i++) {
       const cell = data[i][websiteColIndex];
       if (cell && isValidUrl(cell.toString())) {
@@ -56,7 +56,6 @@ function extractUrls(data) {
       }
     }
   } else {
-    // No "Website" column - scan all cells for URLs
     for (let i = 0; i < data.length; i++) {
       for (let j = 0; j < data[i].length; j++) {
         const cell = data[i][j];
@@ -67,7 +66,6 @@ function extractUrls(data) {
     }
   }
 
-  // Remove duplicates
   return [...new Set(urls)];
 }
 
@@ -88,11 +86,10 @@ function sanitizeFilename(url) {
     .replace(/[^a-z0-9]/gi, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
-    .substring(0, 100); // Limit length
+    .substring(0, 100);
 }
 
 // Update sub-step progress for the current URL
-// basePercent is the start % for this screenshot type (0 for desktop, 50 for mobile)
 function updateStep(processId, status, subProgress) {
   const processInfo = activeProcesses.get(processId);
   if (processInfo) {
@@ -116,11 +113,40 @@ async function waitForImages(page) {
   });
 }
 
+// Detect if the page is a Cloudflare or bot-verification challenge
+async function isVerificationPage(page) {
+  return await page.evaluate(() => {
+    const body = document.body ? document.body.innerText.toLowerCase() : '';
+    const title = document.title.toLowerCase();
+    // Cloudflare challenge indicators
+    if (title.includes('just a moment') || title.includes('attention required')) return true;
+    if (body.includes('verify you are human') || body.includes('verify you are not a robot')) return true;
+    if (body.includes('performing security verification')) return true;
+    if (body.includes('checking your browser')) return true;
+    if (body.includes('verification successful')) return true; // Cloudflare post-verify waiting state
+    if (body.includes('enable javascript and cookies to continue')) return true;
+    if (document.querySelector('#challenge-running, #challenge-form, .cf-turnstile')) return true;
+    if (document.querySelector('[id*="captcha"], [class*="captcha"]')) return true;
+    // Detect Cloudflare challenge page by its minimal DOM structure
+    if (document.querySelector('.main-wrapper .h2 #challenge-error-text')) return true;
+    return false;
+  });
+}
+
+// Wait for Cloudflare auto-verification to pass and page to redirect (up to maxWait ms)
+async function waitForVerification(page, maxWait = 20000) {
+  const start = Date.now();
+  while (Date.now() - start < maxWait) {
+    const blocked = await isVerificationPage(page);
+    if (!blocked) return true; // verification passed and real page loaded
+    await page.waitForTimeout(1000);
+  }
+  return false; // still blocked after waiting
+}
+
 // Dismiss cookie banners, popups, modals, and overlays
 async function dismissPopups(page) {
-  // Step 1: Try clicking common "Accept" / "Close" buttons
   const buttonSelectors = [
-    // Cookie consent buttons
     '[id*="cookie"] button', '[class*="cookie"] button',
     '[id*="consent"] button', '[class*="consent"] button',
     '[id*="gdpr"] button', '[class*="gdpr"] button',
@@ -128,7 +154,6 @@ async function dismissPopups(page) {
     'a[id*="accept"]', 'a[class*="accept"]',
     'button[id*="agree"]', 'button[class*="agree"]',
     '[data-testid*="cookie"] button', '[data-testid*="accept"]',
-    // Common cookie consent frameworks
     '#onetrust-accept-btn-handler',
     '.onetrust-close-btn-handler',
     '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll',
@@ -138,7 +163,6 @@ async function dismissPopups(page) {
     '[data-cookiefirst-action="accept"]',
     '#didomi-notice-agree-button',
     '.evidon-banner-acceptbutton',
-    // Generic close/dismiss buttons on modals
     '[class*="modal"] [class*="close"]',
     '[class*="modal"] button[aria-label="Close"]',
     '[class*="popup"] [class*="close"]',
@@ -151,6 +175,12 @@ async function dismissPopups(page) {
     '[class*="newsletter"] [class*="close"]',
     '[class*="signup"] [class*="close"]',
     '[class*="promo"] [class*="close"]',
+    // GitHub signup modal
+    '[data-testid="dialog-close-button"]',
+    '.Overlay-closeButton',
+    '[aria-label="Close dialog"]',
+    // OpenAI cookie consent
+    '#cookieConsentTitle',
   ];
 
   for (const selector of buttonSelectors) {
@@ -160,48 +190,79 @@ async function dismissPopups(page) {
         await btn.click();
         await page.waitForTimeout(300);
       }
-    } catch (_) {
-      // Ignore — button may not exist or be clickable
-    }
+    } catch (_) {}
   }
 
-  // Step 2: Force-hide any remaining overlays, modals, sticky banners via CSS
+  // Step 2: Click buttons by their visible text (catches custom-styled cookie banners)
+  await page.evaluate(() => {
+    const acceptTexts = [
+      'accept all', 'accept cookies', 'accept', 'allow all', 'allow cookies',
+      'agree', 'i agree', 'ok', 'okay', 'got it', 'i understand',
+      'consent', 'dismiss', 'reject all', 'decline all',
+      'decline', 'no thanks', 'not now', 'maybe later',
+      'manage preferences', 'cookie preferences'
+    ];
+    const allButtons = document.querySelectorAll('button, a[role="button"], [role="button"]');
+    for (const btn of allButtons) {
+      const text = (btn.textContent || '').trim().toLowerCase();
+      if (text.length < 50 && acceptTexts.some(t => text === t || text.includes(t))) {
+        btn.click();
+        break;
+      }
+    }
+  });
+
+  await page.waitForTimeout(500);
+
+  // Step 3: CSS to force-hide known overlay patterns + ads
   await page.evaluate(() => {
     const style = document.createElement('style');
     style.textContent = `
-      /* Cookie consent overlays */
       [id*="cookie-banner"], [class*="cookie-banner"],
       [id*="cookie-consent"], [class*="cookie-consent"],
       [id*="cookie-notice"], [class*="cookie-notice"],
       [id*="cookie-popup"], [class*="cookie-popup"],
       [id*="cookieBanner"], [class*="cookieBanner"],
       [id*="gdpr"], [class*="gdpr-banner"],
+      [class*="consent-banner"], [id*="consent-banner"],
+      [class*="cookie-wall"], [id*="cookie-wall"],
+      [class*="privacy-banner"], [id*="privacy-banner"],
       #onetrust-banner-sdk, #onetrust-consent-sdk,
       #CybotCookiebotDialog, .cc-window,
       #didomi-host, .evidon-barrier,
       [data-cookiefirst-widget],
-
-      /* Generic modals and popups */
       [class*="modal-overlay"], [class*="modal-backdrop"],
       [class*="popup-overlay"], [class*="overlay-background"],
-
-      /* Newsletter / signup / promo popups */
       [class*="newsletter-popup"], [class*="newsletter-modal"],
       [class*="signup-popup"], [class*="signup-modal"],
       [class*="promo-popup"], [class*="promo-modal"],
       [id*="newsletter-popup"], [id*="signup-modal"],
       [id*="promo-popup"],
+      [class*="interstitial"], [id*="interstitial"],
 
-      /* Interstitials */
-      [class*="interstitial"], [id*="interstitial"]
+      /* Ads */
+      iframe[id*="google_ads"], iframe[id*="aswift"],
+      iframe[src*="doubleclick"], iframe[src*="googlesyndication"],
+      ins.adsbygoogle,
+      [id*="google_ads"], [id*="GoogleActiveViewElement"],
+      [class*="ad-banner"], [class*="ad-container"], [class*="ad-wrapper"],
+      [class*="ad-slot"], [class*="ad-unit"], [class*="ad-block"],
+      [id*="ad-banner"], [id*="ad-container"], [id*="ad-wrapper"],
+      [data-ad], [data-ad-slot], [data-google-query-id],
+      [aria-label="advertisement"], [aria-label="Advertisement"],
+      .ad, .ads, .advert, .advertisement,
+      #ad, #ads, #advert,
+      [class^="ad-"], [class$="-ad"], [class$="-ads"],
+      [id^="ad-"], [id$="-ad"], [id$="-ads"],
+      .s-sidebarwidget[data-tracker], .js-zone-container,
+      #dfp-tsb, #dfp-msb, #dfp-isb, #hireme,
+      .everyonelovesstackoverflow
       {
         display: none !important;
         visibility: hidden !important;
         opacity: 0 !important;
         pointer-events: none !important;
       }
-
-      /* Re-enable scrolling in case an overlay locked it */
       html, body {
         overflow: auto !important;
         position: static !important;
@@ -210,118 +271,220 @@ async function dismissPopups(page) {
     document.head.appendChild(style);
   });
 
-  // Brief wait for DOM to update after dismissals
+  // Step 4: Nuclear option — remove any fixed/sticky overlays with high z-index
+  // These are almost always cookie banners, popups, or promo overlays
+  await page.evaluate(() => {
+    const all = document.querySelectorAll('*');
+    for (const el of all) {
+      const style = window.getComputedStyle(el);
+      const position = style.position;
+
+      // Only target position:fixed — sticky elements are part of page content
+      if (position === 'fixed') {
+        const tag = el.tagName.toLowerCase();
+        const rect = el.getBoundingClientRect();
+        // Preserve site navigation (nav bars, headers, toolbars)
+        const isNav = tag === 'nav' || tag === 'header' ||
+          el.getAttribute('role') === 'navigation';
+        const classes = (el.className || '').toString().toLowerCase();
+        const id = (el.id || '').toLowerCase();
+        const isSiteNav = (classes.includes('nav') || classes.includes('header') ||
+          classes.includes('toolbar') || classes.includes('topbar') || classes.includes('menu') ||
+          id.includes('nav') || id.includes('header') ||
+          id.includes('toolbar') || id.includes('topbar')) &&
+          rect.height < 120;
+
+        if (!isNav && !isSiteNav) {
+          el.remove();
+        }
+      }
+    }
+  });
+
+  await page.waitForTimeout(300);
+}
+
+// Helper: navigate to URL with networkidle fallback
+async function navigateTo(page, url) {
+  try {
+    await page.goto(url, { waitUntil: 'networkidle', timeout: 15000 });
+  } catch (e) {
+    if (e.message.includes('Timeout')) {
+      console.log(`networkidle timed out for ${url}, falling back to domcontentloaded`);
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.waitForTimeout(3000);
+    } else {
+      throw e;
+    }
+  }
+}
+
+// Helper: prepare page for screenshot (dismiss popups, scroll, wait for images)
+async function preparePage(page, processId, label, baseProgress) {
+  updateStep(processId, `${label}: Dismissing popups...`, baseProgress);
+  await dismissPopups(page);
+
+  updateStep(processId, `${label}: Scrolling for lazy content...`, baseProgress + 4);
+  await autoScroll(page);
+
+  updateStep(processId, `${label}: Loading images...`, baseProgress + 10);
+  await waitForImages(page);
+
+  updateStep(processId, `${label}: Finalizing...`, baseProgress + 18);
   await page.waitForTimeout(500);
 }
 
-// Load page once and capture both desktop + mobile screenshots by resizing
+// Capture both desktop + mobile screenshots for a URL
 async function captureUrl(context, url, outputFolder, processId, colorScheme) {
-  const page = await context.newPage();
   let desktopResult = { success: false, filename: null, url, error: null };
   let mobileResult = { success: false, filename: null, url, error: null };
 
+  // We keep the desktop page alive so we can fall back to resizing it for mobile
+  const desktopPage = await context.newPage();
   try {
-    // Check if process was cancelled
     if (activeProcesses.get(processId)?.cancelled) {
       throw new Error('Process cancelled by user');
     }
 
-    // Force consistent color scheme
-    await page.emulateMedia({ colorScheme: colorScheme || 'light' });
+    await desktopPage.emulateMedia({ colorScheme: colorScheme || 'light' });
 
-    // --- LOAD PAGE AT DESKTOP WIDTH (only once) ---
+    // --- DESKTOP SCREENSHOT ---
     updateStep(processId, 'Desktop (1440px): Setting up viewport...', 0);
-    await page.setViewportSize({ width: 1440, height: 1080 });
+    await desktopPage.setViewportSize({ width: 1440, height: 1080 });
 
     updateStep(processId, 'Desktop (1440px): Loading page...', 5);
+    await navigateTo(desktopPage, url);
 
-    // Try networkidle first; fall back to domcontentloaded for ad-heavy sites
-    try {
-      await page.goto(url, { waitUntil: 'networkidle', timeout: 15000 });
-    } catch (e) {
-      if (e.message.includes('Timeout')) {
-        console.log(`networkidle timed out for ${url}, falling back to domcontentloaded`);
-        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
-        await page.waitForTimeout(3000);
-      } else {
-        throw e;
+    updateStep(processId, 'Desktop (1440px): Waiting for render...', 12);
+    await desktopPage.waitForTimeout(1000);
+
+    // Check for Cloudflare / bot verification
+    if (await isVerificationPage(desktopPage)) {
+      updateStep(processId, 'Desktop (1440px): Waiting for verification...', 14);
+      const passed = await waitForVerification(desktopPage, 15000);
+      if (!passed) {
+        throw new Error('Site blocked by Cloudflare verification — cannot capture screenshot');
       }
+      // Wait for real page to fully load after Cloudflare redirect
+      await desktopPage.waitForTimeout(3000);
     }
 
-    updateStep(processId, 'Desktop (1440px): Waiting for render...', 15);
-    await page.waitForTimeout(1000);
+    await preparePage(desktopPage, processId, 'Desktop (1440px)', 16);
 
-    // Dismiss cookie banners, popups, modals, and overlays
-    updateStep(processId, 'Desktop (1440px): Dismissing popups...', 18);
-    await dismissPopups(page);
-
-    updateStep(processId, 'Desktop (1440px): Scrolling for lazy content...', 22);
-    await autoScroll(page);
-
-    updateStep(processId, 'Desktop (1440px): Loading images...', 30);
-
-    // Wait for all images to finish loading (no fixed wait — just wait on actual images)
-    await waitForImages(page);
-
-    updateStep(processId, 'Desktop (1440px): Finalizing...', 40);
-    await page.waitForTimeout(500);
-
-    updateStep(processId, 'Desktop (1440px): Capturing screenshot...', 45);
+    updateStep(processId, 'Desktop (1440px): Capturing screenshot...', 40);
     const desktopFilename = `${sanitizeFilename(url)}-desktop.png`;
-    await page.screenshot({ path: path.join(outputFolder, desktopFilename), fullPage: true });
-    updateStep(processId, 'Desktop (1440px): Done!', 50);
+    await desktopPage.screenshot({ path: path.join(outputFolder, desktopFilename), fullPage: true });
+    updateStep(processId, 'Desktop (1440px): Done!', 48);
     console.log(`Screenshot saved: ${desktopFilename}`);
     desktopResult = { success: true, filename: desktopFilename, url };
 
-    // --- RESIZE TO MOBILE AND CAPTURE (same page, no reload) ---
+    // --- MOBILE SCREENSHOT ---
     if (activeProcesses.get(processId)?.cancelled) {
-      throw new Error('Process cancelled by user');
+      return { url, desktop: desktopResult, mobile: mobileResult };
     }
 
-    updateStep(processId, 'Mobile (430px): Resizing viewport...', 55);
-    await page.setViewportSize({ width: 430, height: 1080 });
+    // Strategy: try a fresh page at mobile width first (proper mobile layout).
+    // If Cloudflare blocks it, fall back to resizing the desktop page.
+    let mobileViaFreshPage = false;
 
-    // Brief wait for CSS reflow — content is already loaded, just needs layout shift
-    updateStep(processId, 'Mobile (430px): Waiting for reflow...', 65);
-    await page.waitForTimeout(1000);
+    const mobilePage = await context.newPage();
+    try {
+      await mobilePage.emulateMedia({ colorScheme: colorScheme || 'light' });
 
-    // Quick scroll in case mobile layout reveals new lazy images
-    updateStep(processId, 'Mobile (430px): Checking for mobile content...', 75);
-    await autoScroll(page);
-    await waitForImages(page);
+      updateStep(processId, 'Mobile (430px): Setting up viewport...', 50);
+      await mobilePage.setViewportSize({ width: 430, height: 932 });
 
-    updateStep(processId, 'Mobile (430px): Capturing screenshot...', 90);
-    const mobileFilename = `${sanitizeFilename(url)}-mobile.png`;
-    await page.screenshot({ path: path.join(outputFolder, mobileFilename), fullPage: true });
-    updateStep(processId, 'Mobile (430px): Done!', 100);
-    console.log(`Screenshot saved: ${mobileFilename}`);
-    mobileResult = { success: true, filename: mobileFilename, url };
+      updateStep(processId, 'Mobile (430px): Loading page...', 55);
+      await navigateTo(mobilePage, url);
+
+      updateStep(processId, 'Mobile (430px): Waiting for render...', 62);
+      await mobilePage.waitForTimeout(1000);
+
+      // Check for verification
+      if (await isVerificationPage(mobilePage)) {
+        updateStep(processId, 'Mobile (430px): Waiting for verification...', 64);
+        const passed = await waitForVerification(mobilePage, 15000);
+        if (!passed) {
+          // Fresh page is blocked — we'll fall back to resize approach
+          console.log(`Mobile fresh page blocked for ${url}, falling back to viewport resize`);
+          throw new Error('FALLBACK_TO_RESIZE');
+        }
+        await mobilePage.waitForTimeout(2000);
+      }
+
+      await preparePage(mobilePage, processId, 'Mobile (430px)', 66);
+
+      updateStep(processId, 'Mobile (430px): Capturing screenshot...', 90);
+      const mobileFilename = `${sanitizeFilename(url)}-mobile.png`;
+      await mobilePage.screenshot({ path: path.join(outputFolder, mobileFilename), fullPage: true });
+      updateStep(processId, 'Mobile (430px): Done!', 100);
+      console.log(`Screenshot saved: ${mobileFilename}`);
+      mobileResult = { success: true, filename: mobileFilename, url };
+      mobileViaFreshPage = true;
+
+    } catch (mobileError) {
+      if (mobileError.message !== 'FALLBACK_TO_RESIZE') {
+        console.error(`Error capturing mobile (fresh page) for ${url}:`, mobileError.message);
+        // Still try the resize fallback
+      }
+    } finally {
+      await mobilePage.close();
+    }
+
+    // Fallback: resize the desktop page to mobile width (no new page load = no verification)
+    if (!mobileViaFreshPage) {
+      try {
+        updateStep(processId, 'Mobile (430px): Resizing desktop page...', 70);
+        await desktopPage.setViewportSize({ width: 430, height: 932 });
+
+        updateStep(processId, 'Mobile (430px): Waiting for reflow...', 75);
+        await desktopPage.waitForTimeout(1500);
+
+        // Re-dismiss popups and scroll for any new mobile-specific content
+        await dismissPopups(desktopPage);
+
+        updateStep(processId, 'Mobile (430px): Checking for mobile content...', 80);
+        await autoScroll(desktopPage);
+        await waitForImages(desktopPage);
+
+        updateStep(processId, 'Mobile (430px): Capturing screenshot...', 90);
+        const mobileFilename = `${sanitizeFilename(url)}-mobile.png`;
+        await desktopPage.screenshot({ path: path.join(outputFolder, mobileFilename), fullPage: true });
+        updateStep(processId, 'Mobile (430px): Done!', 100);
+        console.log(`Screenshot saved (via resize fallback): ${mobileFilename}`);
+        mobileResult = { success: true, filename: mobileFilename, url };
+
+      } catch (fallbackError) {
+        console.error(`Error capturing mobile (resize fallback) for ${url}:`, fallbackError.message);
+        mobileResult.error = fallbackError.message;
+      }
+    }
 
   } catch (error) {
     console.error(`Error capturing screenshots for ${url}:`, error.message);
     if (!desktopResult.success) desktopResult.error = error.message;
     if (!mobileResult.success) mobileResult.error = error.message;
   } finally {
-    await page.close();
+    await desktopPage.close();
   }
 
   return { url, desktop: desktopResult, mobile: mobileResult };
 }
 
-// Auto-scroll function to trigger lazy loading (fast: 500px steps, 50ms interval)
+// Auto-scroll function to trigger lazy loading (capped at ~15,000px to prevent infinite scroll)
 async function autoScroll(page) {
   await page.evaluate(async () => {
     await new Promise((resolve) => {
       let totalHeight = 0;
       const distance = 500;
+      const maxScroll = 15000; // cap to prevent infinite-scroll pages from growing forever
       const timer = setInterval(() => {
         const scrollHeight = document.body.scrollHeight;
         window.scrollBy(0, distance);
         totalHeight += distance;
 
-        if (totalHeight >= scrollHeight) {
+        if (totalHeight >= scrollHeight || totalHeight >= maxScroll) {
           clearInterval(timer);
-          // Scroll back to top
           window.scrollTo(0, 0);
           resolve();
         }
@@ -330,19 +493,42 @@ async function autoScroll(page) {
   });
 }
 
+// Detect if real Chrome is installed (for local use — much better at avoiding bot detection)
+function detectChrome() {
+  const { execSync } = require('child_process');
+  try {
+    // macOS
+    execSync('ls "/Applications/Google Chrome.app"', { stdio: 'ignore' });
+    return true;
+  } catch (_) {}
+  try {
+    // Linux
+    execSync('which google-chrome || which google-chrome-stable', { stdio: 'ignore' });
+    return true;
+  } catch (_) {}
+  return false;
+}
+
+const USE_INSTALLED_CHROME = detectChrome();
+console.log(`Using ${USE_INSTALLED_CHROME ? 'installed Chrome' : 'Playwright Chromium'} for captures`);
+
 // Process URLs and take screenshots
 async function processUrls(urls, outputFolder, processId, colorScheme) {
   const results = [];
-  // Use the real installed Chrome — normal fingerprint, no bot flags
-  const browser = await chromium.launch({
-    channel: 'chrome',
+  const launchOptions = {
     headless: true,
     args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
       '--disable-blink-features=AutomationControlled',
       '--disable-features=IsolateOrigins,site-per-process'
     ]
-  });
-  // Create a context with 3x device scale for high-quality captures
+  };
+  // Use installed Chrome when available — much less likely to trigger bot detection
+  if (USE_INSTALLED_CHROME) {
+    launchOptions.channel = 'chrome';
+  }
+  const browser = await chromium.launch(launchOptions);
   const context = await browser.newContext({
     deviceScaleFactor: 3,
     locale: 'en-US',
@@ -351,11 +537,9 @@ async function processUrls(urls, outputFolder, processId, colorScheme) {
   });
 
   try {
-    // Ensure output folder exists
     await fs.mkdir(outputFolder, { recursive: true });
 
     for (let i = 0; i < urls.length; i++) {
-      // Check if cancelled
       const processInfo = activeProcesses.get(processId);
       if (processInfo?.cancelled) {
         console.log('Process cancelled by user');
@@ -365,7 +549,6 @@ async function processUrls(urls, outputFolder, processId, colorScheme) {
       const url = urls[i];
       console.log(`Processing ${i + 1}/${urls.length}: ${url}`);
 
-      // Update progress
       if (processInfo) {
         processInfo.current = i;
         processInfo.total = urls.length;
@@ -373,7 +556,6 @@ async function processUrls(urls, outputFolder, processId, colorScheme) {
         processInfo.status = `Capturing screenshots...`;
       }
 
-      // Load page once, capture both desktop and mobile
       const result = await captureUrl(context, url, outputFolder, processId, colorScheme);
 
       if (processInfo) {
@@ -400,16 +582,37 @@ function completeProcess(processId, results, error) {
       processInfo.results = results;
     }
     processInfo.completed = true;
-    // Clean up after 30s so client has time to read results
-    setTimeout(() => activeProcesses.delete(processId), 30000);
+    // Clean up temp files and process info after 10 minutes
+    setTimeout(async () => {
+      const info = activeProcesses.get(processId);
+      if (info && info.outputFolder) {
+        try {
+          await fs.rm(info.outputFolder, { recursive: true, force: true });
+          console.log(`Cleaned up temp folder: ${info.outputFolder}`);
+        } catch (_) {}
+      }
+      activeProcesses.delete(processId);
+    }, 10 * 60 * 1000);
   }
+}
+
+// Start a capture process (shared logic for all input methods)
+function startProcess(urls, processId, colorScheme) {
+  const outputFolder = path.join(TEMP_DIR, processId);
+  const processInfo = activeProcesses.get(processId);
+  if (processInfo) {
+    processInfo.outputFolder = outputFolder;
+  }
+
+  processUrls(urls, outputFolder, processId, colorScheme)
+    .then(results => completeProcess(processId, results))
+    .catch(error => completeProcess(processId, null, error.message));
 }
 
 // API endpoint for single URL
 app.post('/api/single-url', async (req, res) => {
   try {
-    const { url, outputFolder, colorScheme } = req.body;
-    const finalOutputFolder = outputFolder || DEFAULT_OUTPUT_FOLDER;
+    const { url, colorScheme } = req.body;
 
     if (!url) {
       return res.status(400).json({ error: 'No URL provided' });
@@ -419,7 +622,6 @@ app.post('/api/single-url', async (req, res) => {
       return res.status(400).json({ error: 'Invalid URL. Please enter a valid http or https URL.' });
     }
 
-    // Create process ID
     const processId = Date.now().toString();
     activeProcesses.set(processId, {
       current: 0,
@@ -428,17 +630,12 @@ app.post('/api/single-url', async (req, res) => {
       cancelled: false
     });
 
-    // Start processing in background
-    processUrls([url], finalOutputFolder, processId, colorScheme)
-      .then(results => completeProcess(processId, results))
-      .catch(error => completeProcess(processId, null, error.message));
+    startProcess([url], processId, colorScheme);
 
-    // Return process ID for tracking
     res.json({
       success: true,
       processId: processId,
-      urlsToProcess: 1,
-      outputFolder: finalOutputFolder
+      urlsToProcess: 1
     });
 
   } catch (error) {
@@ -454,26 +651,21 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
       return res.status(400).json({ error: 'No file uploaded' });
     }
 
-    const { outputFolder, colorScheme } = req.body;
-    const finalOutputFolder = outputFolder || DEFAULT_OUTPUT_FOLDER;
+    const { colorScheme } = req.body;
     const filePath = req.file.path;
 
-    // Read the file
     const workbook = xlsx.readFile(filePath);
     const sheetName = workbook.SheetNames[0];
     const worksheet = workbook.Sheets[sheetName];
     const data = xlsx.utils.sheet_to_json(worksheet, { header: 1 });
 
-    // Extract URLs
     const urls = extractUrls(data);
 
     if (urls.length === 0) {
-      // Clean up uploaded file
       await fs.unlink(filePath);
       return res.status(400).json({ error: 'No URLs found in the file' });
     }
 
-    // Create process ID
     const processId = Date.now().toString();
     activeProcesses.set(processId, {
       current: 0,
@@ -482,20 +674,14 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
       cancelled: false
     });
 
-    // Start processing in background
-    processUrls(urls, finalOutputFolder, processId, colorScheme)
-      .then(results => completeProcess(processId, results))
-      .catch(error => completeProcess(processId, null, error.message));
+    startProcess(urls, processId, colorScheme);
 
-    // Clean up uploaded file
     await fs.unlink(filePath);
 
-    // Return process ID for tracking
     res.json({
       success: true,
       processId: processId,
-      urlsToProcess: urls.length,
-      outputFolder: finalOutputFolder
+      urlsToProcess: urls.length
     });
 
   } catch (error) {
@@ -507,14 +693,12 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
 // API endpoint for Google Sheets URL
 app.post('/api/sheets', async (req, res) => {
   try {
-    const { sheetUrl, outputFolder, colorScheme } = req.body;
-    const finalOutputFolder = outputFolder || DEFAULT_OUTPUT_FOLDER;
+    const { sheetUrl, colorScheme } = req.body;
 
     if (!sheetUrl) {
       return res.status(400).json({ error: 'No sheet URL provided' });
     }
 
-    // Extract spreadsheet ID from URL
     const match = sheetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
     if (!match) {
       return res.status(400).json({ error: 'Invalid Google Sheets URL' });
@@ -522,16 +706,14 @@ app.post('/api/sheets', async (req, res) => {
 
     const spreadsheetId = match[1];
 
-    // Check if credentials file exists
     try {
       await fs.access('credentials.json');
     } catch {
       return res.status(400).json({
-        error: 'Google Sheets credentials not configured. Please add credentials.json file or use CSV/Excel upload instead.'
+        error: 'Google Sheets credentials not configured. Please use CSV/Excel upload instead.'
       });
     }
 
-    // Load credentials
     const credentials = JSON.parse(await fs.readFile('credentials.json', 'utf8'));
     const auth = new google.auth.GoogleAuth({
       credentials,
@@ -540,10 +722,9 @@ app.post('/api/sheets', async (req, res) => {
 
     const sheets = google.sheets({ version: 'v4', auth });
 
-    // Get spreadsheet data
     const response = await sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: 'A1:ZZ' // Get all data
+      range: 'A1:ZZ'
     });
 
     const data = response.data.values;
@@ -552,14 +733,12 @@ app.post('/api/sheets', async (req, res) => {
       return res.status(400).json({ error: 'No data found in spreadsheet' });
     }
 
-    // Extract URLs
     const urls = extractUrls(data);
 
     if (urls.length === 0) {
       return res.status(400).json({ error: 'No URLs found in the spreadsheet' });
     }
 
-    // Create process ID
     const processId = Date.now().toString();
     activeProcesses.set(processId, {
       current: 0,
@@ -568,17 +747,12 @@ app.post('/api/sheets', async (req, res) => {
       cancelled: false
     });
 
-    // Start processing in background
-    processUrls(urls, finalOutputFolder, processId, colorScheme)
-      .then(results => completeProcess(processId, results))
-      .catch(error => completeProcess(processId, null, error.message));
+    startProcess(urls, processId, colorScheme);
 
-    // Return process ID for tracking
     res.json({
       success: true,
       processId: processId,
-      urlsToProcess: urls.length,
-      outputFolder: finalOutputFolder
+      urlsToProcess: urls.length
     });
 
   } catch (error) {
@@ -609,57 +783,65 @@ app.post('/api/cancel/:id', (req, res) => {
   }
 
   processInfo.cancelled = true;
-
   res.json({ success: true, message: 'Process cancelled' });
 });
 
-// Get default output folder
-app.get('/api/default-folder', (req, res) => {
-  res.json({ folder: DEFAULT_OUTPUT_FOLDER });
-});
+// Download screenshots as zip
+app.get('/api/download/:id', async (req, res) => {
+  const processId = req.params.id;
+  const processInfo = activeProcesses.get(processId);
 
-// Folder picker endpoint — uses macOS native dialog via AppleScript
-app.get('/api/pick-folder', async (req, res) => {
+  if (!processInfo || !processInfo.completed || !processInfo.results) {
+    return res.status(404).json({ error: 'Screenshots not ready or process not found' });
+  }
+
+  const outputFolder = processInfo.outputFolder;
+
   try {
-    const { execFile } = require('child_process');
-    const script = 'choose folder with prompt "Select Output Folder for Screenshots"';
-
-    execFile('osascript', ['-e', script], (error, stdout) => {
-      if (error) {
-        // User cancelled or error
-        return res.json({ success: false, cancelled: true });
+    // Collect all successful screenshot filenames
+    const files = [];
+    for (const result of processInfo.results) {
+      if (result.desktop && result.desktop.success) {
+        files.push(result.desktop.filename);
       }
+      if (result.mobile && result.mobile.success) {
+        files.push(result.mobile.filename);
+      }
+    }
 
-      // osascript returns an alias like "alias Macintosh HD:Users:name:Downloads:"
-      // Convert colon-separated HFS path to POSIX path
-      const hfsPath = stdout.trim().replace(/^alias /, '');
-      const posixParts = hfsPath.split(':').slice(1); // drop volume name
-      const posixPath = '/' + posixParts.filter(Boolean).join('/');
+    if (files.length === 0) {
+      return res.status(404).json({ error: 'No screenshots to download' });
+    }
 
-      res.json({ success: true, folder: posixPath });
-    });
+    // Generate a zip filename
+    let zipName = 'screenshots.zip';
+    if (processInfo.results.length === 1) {
+      const siteName = sanitizeFilename(processInfo.results[0].url);
+      zipName = `${siteName}-screenshots.zip`;
+    }
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${zipName}"`);
+
+    const archive = archiver('zip', { zlib: { level: 5 } });
+    archive.pipe(res);
+
+    for (const file of files) {
+      const filepath = path.join(outputFolder, file);
+      archive.file(filepath, { name: file });
+    }
+
+    await archive.finalize();
+
   } catch (error) {
-    console.error('Error opening folder picker:', error);
-    res.status(500).json({ error: error.message });
+    console.error('Error creating zip:', error);
+    res.status(500).json({ error: 'Failed to create download' });
   }
 });
-
-// Get list of screenshots
-app.get('/api/screenshots', async (req, res) => {
-  try {
-    const files = await fs.readdir('-Screenshots');
-    res.json({ files });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// Serve screenshots
-app.use('/screenshots', express.static('-Screenshots'));
 
 // Start server
 ensureDirectories().then(() => {
-  app.listen(PORT, () => {
+  app.listen(PORT, '0.0.0.0', () => {
     console.log(`Screenshot Downloader running at http://localhost:${PORT}`);
   });
 });
