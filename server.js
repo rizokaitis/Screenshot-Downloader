@@ -706,16 +706,27 @@ app.post('/api/sheets', async (req, res) => {
 
     const spreadsheetId = match[1];
 
-    const credentialsPath = path.join(__dirname, 'credentials.json');
-    try {
-      await fs.access(credentialsPath);
-    } catch {
-      return res.status(400).json({
-        error: 'Google Sheets credentials not configured. Please use CSV/Excel upload instead.'
-      });
+    // Try environment variable first (cloud), fall back to file (local)
+    let credentials;
+    if (process.env.GOOGLE_CREDENTIALS) {
+      try {
+        credentials = JSON.parse(process.env.GOOGLE_CREDENTIALS);
+      } catch (e) {
+        return res.status(400).json({
+          error: 'GOOGLE_CREDENTIALS env var is set but not valid JSON.'
+        });
+      }
+    } else {
+      const credentialsPath = path.join(__dirname, 'credentials.json');
+      try {
+        await fs.access(credentialsPath);
+      } catch {
+        return res.status(400).json({
+          error: 'Google Sheets credentials not configured. Please use CSV/Excel upload instead.'
+        });
+      }
+      credentials = JSON.parse(await fs.readFile(credentialsPath, 'utf8'));
     }
-
-    const credentials = JSON.parse(await fs.readFile(credentialsPath, 'utf8'));
     const auth = new google.auth.GoogleAuth({
       credentials,
       scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly']
